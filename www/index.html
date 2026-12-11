@@ -613,6 +613,13 @@
         return;
       }
 
+      if (action === 'save-config') {
+        ensureCriteriaConfig();
+        saveState();
+        toast('Configurações salvas');
+        return;
+      }
+
       if (action === 'set-status') {
         const idx = Number(target.dataset.index);
         const val = target.dataset.value;
@@ -676,8 +683,32 @@
       }
     });
 
+    document.addEventListener('change', (event) => {
+      const target = event.target;
+      if (target.matches('[data-config-option]')) {
+        const { criterion, status } = target.dataset;
+        ensureCriteriaConfig();
+        const selected = state.criteriaConfig[criterion][status].selected || [];
+        state.criteriaConfig[criterion][status].selected = target.checked
+          ? [...new Set([...selected, target.value])]
+          : selected.filter(value => value !== target.value);
+        saveState();
+        const item = CR.find(x => x[0] === criterion);
+        const label = target.closest('.criterion')?.querySelector('.criterion-header span');
+        if (label && item) label.textContent = getConfiguredIrregularities(item, status).length + ' selecionada(s)';
+      }
+    });
+
     document.addEventListener('input', (event) => {
       const target = event.target;
+      if (target.dataset.configCustom || target.dataset.configRec) {
+        ensureCriteriaConfig();
+        const [criterion, status] = (target.dataset.configCustom || target.dataset.configRec).split(':');
+        if (target.dataset.configCustom) state.criteriaConfig[criterion][status].custom = target.value;
+        if (target.dataset.configRec) state.criteriaConfig[criterion][status].recommendation = target.value;
+        saveState();
+        return;
+      }
       if (target.dataset.report) {
         state.report[target.dataset.report] = target.value;
         saveState();
@@ -719,6 +750,7 @@
           const report = parsed.report || parsed.m || {};
           const contracts = Array.isArray(parsed.contracts) && parsed.contracts.length ? parsed.contracts : (Array.isArray(parsed.c) ? parsed.c : []);
           const plans = parsed.plans || parsed.p || {};
+          const criteriaConfig = parsed.criteriaConfig || {};
 
           // Validate images inside imported data
           const safeContracts = (contracts || []).map(c => ({
@@ -733,8 +765,10 @@
           state = {
             report: { ...DEFAULT_STATE.report, ...safeReport, secImgs: { ...DEFAULT_STATE.report.secImgs, ...((safeReport && safeReport.secImgs) || {}) } },
             contracts: safeContracts.length ? safeContracts : DEFAULT_STATE.contracts,
-            plans
+            plans,
+            criteriaConfig
           };
+          ensureCriteriaConfig();
           currentContract = 0;
           activeTab = 'chk';
           saveState();
@@ -807,6 +841,7 @@
         return;
       }
 
+      ensureCriteriaConfig();
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF({ unit: 'pt', format: 'a4' });
       const pageWidth = doc.internal.pageSize.getWidth();
@@ -878,10 +913,14 @@
 
         // Criteria lines (with evidence and action if present)
         CR.forEach((item, i) => {
+          const code = c.s[i] || 'A';
           const evidence = (c.o || {})[item[0]] || '';
           const action = (c.ac || {})[item[0]] || '';
-          const texto = `${STATUS_LABELS[c.s[i] || 'A']} - ${item[1]}${evidence ? ' | Evidência: ' + evidence : ''}${action ? ' | Ação: ' + action : ''}`;
+          const irregularities = getStatusDescription(item, code);
+          const recommendation = getConfiguredRecommendation(item, code);
+          const texto = `${STATUS_LABELS[code]} - ${item[1]}${irregularities ? ' | Irregularidades: ' + irregularities : ''}${evidence ? ' | Evidência: ' + evidence : ''}${action ? ' | Ação: ' + action : ''}`;
           drawTextBlock(texto, pageWidth - leftMargin - rightMargin, 12);
+          if (recommendation && ['P','N'].includes(code)) drawTextBlock('Recomendação: ' + recommendation, pageWidth - leftMargin - rightMargin, 12);
         });
 
         // Images (thumbnails)
@@ -909,7 +948,7 @@
         }
 
         // Recommendations for this contract
-        const recs = CR.filter((item, i) => ['P', 'N'].includes(c.s[i] || 'A')).map(r => r[4]).filter(Boolean);
+        const recs = CR.map((item, i) => getConfiguredRecommendation(item, c.s[i] || 'A')).filter(Boolean);
         if (recs.length) {
           drawTextBlock('Recomendações: ' + recs.join(' | '), pageWidth - leftMargin - rightMargin, 12);
         }
@@ -941,6 +980,7 @@
         return;
       }
 
+      ensureCriteriaConfig();
       const { Document, Packer, Paragraph, TextRun, AlignmentType, Table, TableRow, TableCell } = window.docx;
       const children = [];
 
@@ -990,10 +1030,14 @@
         children.push(new Paragraph({ children: [new TextRun({ text: `8.${idx + 1} · ${c.f || 'Fornecedor'} · ${STATUS_LABELS[r.label]}`, bold: true })] }));
         children.push(new Paragraph({ children: [new TextRun({ text: `Valor medido: ${money(c.v)} | Total: ${money(c.t)}` })] }));
         CR.forEach((item, i) => {
+          const code = c.s[i] || 'A';
           const evidence = (c.o || {})[item[0]] || '';
           const action = (c.ac || {})[item[0]] || '';
-          const line = `${STATUS_LABELS[c.s[i] || 'A']} - ${item[1]}${evidence ? ' | Evidência: ' + evidence : ''}${action ? ' | Ação: ' + action : ''}`;
+          const irregularities = getStatusDescription(item, code);
+          const recommendation = getConfiguredRecommendation(item, code);
+          const line = `${STATUS_LABELS[code]} - ${item[1]}${irregularities ? ' | Irregularidades: ' + irregularities : ''}${evidence ? ' | Evidência: ' + evidence : ''}${action ? ' | Ação: ' + action : ''}`;
           children.push(new Paragraph({ children: [new TextRun({ text: line })] }));
+          if (recommendation && ['P','N'].includes(code)) children.push(new Paragraph({ children: [new TextRun({ text: 'Recomendação: ' + recommendation })] }));
         });
       });
 
