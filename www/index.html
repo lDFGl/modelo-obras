@@ -481,8 +481,9 @@
         const plan = state.plans[item[0]] || {};
         return `
           <div class="card" style="margin-bottom:12px;">
-            <div style="font-weight:700; margin-bottom:8px;">${n + 1}. ${esc(item[3] || '')}</div>
-            <p><b>Recomendação da Auditoria Interna:</b> ${esc(item[4] || '')}</p>
+            <div style="font-weight:700; margin-bottom:8px;">${n + 1}. ${esc(item[1])}</div>
+            <p><b>Irregularidades identificadas conforme a pontuação:</b> ${esc([...new Set(state.contracts.map(c => getStatusDescription(item, c.s[idx] || 'A')).filter(Boolean))].join(' | ') || 'Não configuradas')}</p>
+            <p><b>Recomendação da Auditoria Interna:</b> ${esc([...new Set(state.contracts.filter(c => ['P','N'].includes(c.s[idx] || 'A')).map(c => getConfiguredRecommendation(item, c.s[idx] || 'A')).filter(Boolean))].join(' | ') || 'Não configurada')}</p>
             <div class="meta">
               <div><label class="field">Setor</label><input type="text" data-plan="${item[0]}.s" value="${esc(plan.s || item[5] || '')}"></div>
               <div><label class="field">Prazo</label><input type="text" data-plan="${item[0]}.z" value="${esc(plan.z || '')}" placeholder="MM/AAAA"></div>
