@@ -207,8 +207,8 @@
         CONFIG_STATUS_ORDER.forEach(code => {
           const cfg = state.criteriaConfig[item[0]][code] || {};
           state.criteriaConfig[item[0]][code] = {
-            selected: Array.isArray(cfg.selected) ? cfg.selected : (code === 'N' && item[3] ? [item[3]] : []),
-            custom: typeof cfg.custom === 'string' ? cfg.custom : '',
+            selected: Array.isArray(cfg.selected) ? cfg.selected : [],
+            custom: typeof cfg.custom === 'string' ? cfg.custom : (code === 'N' ? String(item[3] || '') : ''),
             recommendation: typeof cfg.recommendation === 'string' ? cfg.recommendation : (code === 'N' ? String(item[4] || '') : '')
           };
         });
