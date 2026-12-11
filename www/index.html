@@ -129,6 +129,9 @@
 
     const STATUS_LABELS = { I: 'IM', O: 'OM', A: 'N/A', P: 'PI', N: 'NI' };
     const STATUS_ORDER = ['I', 'O', 'A', 'P', 'N'];
+    const STATUS_NAMES = { I: 'Implementado (IM)', O: 'Oportunidade de melhoria (OM)', A: 'Não aplicável (N/A)', P: 'Parcialmente implementado (PI)', N: 'Não implementado (NI)' };
+    const IRREGULARITY_OPTIONS = ['Ausente', 'Incompleto', 'Não formalizado', 'Não disponibilizado', 'Sem assinatura', 'Desatualizado', 'Divergente', 'Aguardando aprovação', 'Aguardando assinatura', 'Sem justificativa aprovada'];
+    const CONFIG_STATUS_ORDER = ['I', 'O', 'A', 'P', 'N'];
     const DEFAULT_STATE = {
       report: {
         ai: 'AI-DEMO-001',
@@ -145,7 +148,8 @@
         { f: 'FORNECEDOR DEMONSTRATIVO A LTDA', ct: 'DEMO-001', t: 50000, v: 12500, s: ['I','O','A','N','I','I','I','A','A'], o: {}, ac: {}, imgs: [] },
         { f: 'FORNECEDOR DEMONSTRATIVO B LTDA', ct: 'DEMO-002', t: 35000, v: 8750, s: ['I','A','N','N','I','N','I','I','N'], o: {}, ac: {}, imgs: [] }
       ],
-      plans: {}
+      plans: {},
+      criteriaConfig: {}
     };
 
     let state = loadState();
@@ -161,7 +165,8 @@
           return {
             report: { ...DEFAULT_STATE.report, ...(saved.report || {}), secImgs: { ...DEFAULT_STATE.report.secImgs, ...((saved.report && saved.report.secImgs) || {}) } },
             contracts: Array.isArray(saved.contracts) && saved.contracts.length ? saved.contracts : DEFAULT_STATE.contracts,
-            plans: saved.plans || {}
+            plans: saved.plans || {},
+            criteriaConfig: saved.criteriaConfig || {}
           };
         }
       } catch (e) {}
@@ -193,6 +198,36 @@
       } catch (e) {
         console.error('saveState error', e);
       }
+    }
+
+    function ensureCriteriaConfig() {
+      state.criteriaConfig = state.criteriaConfig || {};
+      CR.forEach(item => {
+        state.criteriaConfig[item[0]] = state.criteriaConfig[item[0]] || {};
+        CONFIG_STATUS_ORDER.forEach(code => {
+          const cfg = state.criteriaConfig[item[0]][code] || {};
+          state.criteriaConfig[item[0]][code] = {
+            selected: Array.isArray(cfg.selected) ? cfg.selected : (code === 'N' && item[3] ? [item[3]] : []),
+            custom: typeof cfg.custom === 'string' ? cfg.custom : '',
+            recommendation: typeof cfg.recommendation === 'string' ? cfg.recommendation : (code === 'N' ? String(item[4] || '') : '')
+          };
+        });
+      });
+    }
+    function getConfig(item, code) {
+      ensureCriteriaConfig();
+      return state.criteriaConfig[item[0]][code];
+    }
+    function getConfiguredIrregularities(item, code) {
+      const cfg = getConfig(item, code);
+      const custom = String(cfg.custom || '').split(';').map(x => x.trim()).filter(Boolean);
+      return [...new Set([...(cfg.selected || []), ...custom])];
+    }
+    function getConfiguredRecommendation(item, code) {
+      return String(getConfig(item, code).recommendation || '').trim();
+    }
+    function getStatusDescription(item, code) {
+      return getConfiguredIrregularities(item, code).join('; ');
     }
 
     const esc = (v) => String(v ?? '').replace(/[&<>\"]/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[ch]));
@@ -268,10 +303,10 @@
           </div>
         </header>
         <nav>
-          ${['chk','qg','pl','cf'].map(tab => `<button class="tab ${activeTab === tab ? 'active' : ''}" data-action="tab" data-value="${tab}">${tab === 'chk' ? 'Checklist por contrato' : tab === 'qg' ? 'Quadro geral' : tab === 'pl' ? 'Planos de ação' : 'Dados do relatório'}</button>`).join('')}
+          ${['chk','qg','pl','cfg','cf'].map(tab => `<button class="tab ${activeTab === tab ? 'active' : ''}" data-action="tab" data-value="${tab}">${tab === 'chk' ? 'Checklist por contrato' : tab === 'qg' ? 'Quadro geral' : tab === 'pl' ? 'Planos de ação' : tab === 'cfg' ? 'Configurar irregularidades' : 'Dados do relatório'}</button>`).join('')}
         </nav>
         <main>
-          ${activeTab === 'chk' ? renderChecklist(summary) : activeTab === 'qg' ? renderQuadro(summary) : activeTab === 'pl' ? renderPlanos() : renderReport()}
+          ${activeTab === 'chk' ? renderChecklist(summary) : activeTab === 'qg' ? renderQuadro(summary) : activeTab === 'pl' ? renderPlanos() : activeTab === 'cfg' ? renderCriteriaConfig() : renderReport()}
         </main>
       `;
       const container = document.getElementById('app');
@@ -285,7 +320,10 @@
       }
       const contract = state.contracts[currentContract] || state.contracts[0];
       const result = statusForContract(contract);
-      const recs = CR.filter((item, idx) => ['P', 'N'].includes(contract.s[idx] || 'A'));
+      const recs = CR.map((item, idx) => ({ item, code: contract.s[idx] || 'A' }))
+        .filter(x => ['P', 'N'].includes(x.code))
+        .map(x => ({ ...x, recommendation: getConfiguredRecommendation(x.item, x.code) }))
+        .filter(x => x.recommendation);
 
       return `
         <div class="grid">
@@ -348,7 +386,7 @@
 
             <div class="criterion">
               <div class="criterion-header"><strong>Recomendações geradas</strong></div>
-              ${recs.length ? '<ol>' + recs.map(item => `<li>${esc(item[4] || '')}</li>`).join('') + '</ol>' : '<p style="color:var(--muted)">Processo sem pendências.</p>'}
+              ${recs.length ? '<ol>' + recs.map(x => `<li><b>${esc(x.item[1])} (${STATUS_LABELS[x.code]}):</b> ${esc(x.recommendation)}</li>`).join('') + '</ol>' : '<p style="color:var(--muted)">Processo sem pendências ou recomendações configuradas.</p>'}
             </div>
 
             <div class="criterion" style="padding-bottom:0;">
@@ -356,6 +394,43 @@
             </div>
           </div>
         </div>
+      `;
+    }
+
+    function renderCriteriaConfig() {
+      ensureCriteriaConfig();
+      return `
+        <div class="card" style="margin-bottom:14px;">
+          <h2 style="margin:0 0 6px;">Configuração de irregularidades por pontuação</h2>
+          <p style="color:var(--muted);margin:0;">Configure uma vez cada critério e cada pontuação. As seleções serão utilizadas automaticamente em todos os contratos e nos relatórios Word/PDF. A configuração não altera as pontuações já atribuídas.</p>
+          <p style="color:var(--muted);font-size:12px;">Marque todas as situações aplicáveis. Para incluir outras, digite-as separadas por ponto e vírgula.</p>
+        </div>
+        ${CR.map(item => `
+          <div class="card" style="margin-bottom:14px;">
+            <div style="font-weight:700;margin-bottom:10px;">${esc(item[1])} <span style="color:var(--muted);font-size:12px;">· Peso ${item[2] || 'Alerta'}</span></div>
+            ${CONFIG_STATUS_ORDER.map(code => {
+              const cfg = getConfig(item, code);
+              return `
+                <div class="criterion">
+                  <div class="criterion-header"><strong>${STATUS_NAMES[code]}</strong><span>${getConfiguredIrregularities(item, code).length} selecionada(s)</span></div>
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:7px;">
+                    ${IRREGULARITY_OPTIONS.map(option => `
+                      <label style="display:flex;align-items:center;gap:7px;font-size:13px;">
+                        <input type="checkbox" data-config-option data-criterion="${item[0]}" data-status="${code}" value="${esc(option)}" ${cfg.selected.includes(option) ? 'checked' : ''} style="width:auto;">
+                        ${esc(option)}
+                      </label>
+                    `).join('')}
+                  </div>
+                  <label class="field" style="margin-top:10px;">Outras irregularidades (separe por ponto e vírgula)</label>
+                  <textarea rows="2" data-config-custom="${item[0]}:${code}" placeholder="Ex.: documento sem validação; ausência de aprovação">${esc(cfg.custom)}</textarea>
+                  <label class="field" style="margin-top:8px;">Recomendação / tratamento para esta pontuação</label>
+                  <textarea rows="2" data-config-rec="${item[0]}:${code}" placeholder="Descreva a recomendação correspondente a esta pontuação...">${esc(cfg.recommendation)}</textarea>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `).join('')}
+        <div class="card"><button class="btn primary" data-action="save-config">Salvar configurações</button> <span style="color:var(--muted);font-size:12px;">As alterações também são salvas automaticamente.</span></div>
       `;
     }
 
